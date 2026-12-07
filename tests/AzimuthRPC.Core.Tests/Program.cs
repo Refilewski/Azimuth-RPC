@@ -81,6 +81,57 @@ Test("Moved car field recovers uniquely but ambiguity fails closed", () =>
           "Multiple plausible car IDs must not be guessed");
 });
 
+Test("Long car IDs are read from the heap and never reuse a previous car", () =>
+{
+    using var memory = new FixtureMemory();
+    foreach (var (key, value) in captures.First(c => c.Label == "free-roam-stopped").Memory())
+        memory.Blocks[key] = value;
+    byte[] audio = memory.Blocks[SyntheticFixture.Audio];
+    var reader = new GameSnapshotReader(memory);
+    const ulong heapA = 0x7500000000, heapB = 0x7600000000;
+
+    void PutHeap(string id, ulong address, int? length = null)
+    {
+        audio.AsSpan(0x278, 64).Clear();
+        BinaryPrimitives.WriteUInt64LittleEndian(audio.AsSpan(0x278), address);
+        BinaryPrimitives.WriteUInt64LittleEndian(audio.AsSpan(0x288), (ulong)(length ?? id.Length));
+        BinaryPrimitives.WriteUInt64LittleEndian(audio.AsSpan(0x290), 31);
+        memory.Blocks[address] = System.Text.Encoding.ASCII.GetBytes(id + "\0");
+    }
+    GameSnapshot Capture() => reader.Capture(SyntheticFixture.GameBase, true);
+
+    PutHeap("FOR_MustangCL_15", heapA);
+    var first = Capture();
+    Check(first.Car.RawId == "FOR_MustangCL_15" && first.CarProbeStatus == "ok-heap", "16-character ID: " + first.CarProbeStatus);
+    PutHeap("HON_CivicTypeR_2015", heapB);
+    Check(Capture().Car.RawId == "HON_CivicTypeR_2015", "Second long car should replace the first");
+
+    // Layout seen live on Azimuth 1.0.4: 14 characters inline, capacity 15.
+    audio.AsSpan(0x278, 64).Clear();
+    System.Text.Encoding.ASCII.GetBytes("TOY_SupraRZ_98").CopyTo(audio, 0x278);
+    audio[0x288] = 14; audio[0x290] = 15;
+    var inline = Capture();
+    Check(inline.Car.RawId == "TOY_SupraRZ_98" && inline.CarProbeStatus == "ok", "Short car stays inline");
+
+    // A short ID can still sit on the heap when the buffer grew earlier.
+    PutHeap("LAM_Huracan_15", heapA);
+    Check(Capture().Car.RawId == "LAM_Huracan_15", "Short ID in a grown buffer");
+
+    PutHeap("FOR_MustangCL_15", heapA);
+    memory.Blocks.Remove(heapA);
+    var gone = Capture();
+    Check(gone.Attached && gone.Car.RawId is null && gone.CarProbeStatus == "heap-unreadable", "Unreadable heap: " + gone.CarProbeStatus);
+    PutHeap("FOR_Mustang!L_15", heapA);
+    Check(Capture().Car.RawId is null, "Invalid characters must be rejected");
+    PutHeap("FOR_MustangCL_15", 0x7500000001);
+    Check(Capture().CarProbeStatus == "heap-invalid-pointer", "Misaligned pointer must be rejected");
+
+    PutHeap("FOR_MustangCL_15", heapA);
+    int reads = 0;
+    memory.BeforeRead = (address, _) => { if (address == heapA && ++reads == 2) memory.Blocks[heapA][0] = (byte)'A'; };
+    Check(Capture().CarProbeStatus == "heap-changed", "A changing string must not be published");
+});
+
 Test("Unsupported and overflowing bases fail without reads", () =>
 {
     using var memory = new FixtureMemory(); var reader = new GameSnapshotReader(memory);

@@ -20,7 +20,7 @@ Git config user.email 'test@example.invalid'
 Git remote add origin https://github.com/Refilewski/Azimuth-RPC.git
 $files = @('README.md','CONTRIBUTING.md','docs/PUBLICATION_AUDIT.md','docs/PUBLIC_RELEASE.md',
     'tests/fixtures/synthetic/scenarios.json','tests/SyntheticFixtures.cs','src/AzimuthRPC.Core/Game/GameSnapshotReader.cs',
-    'native/FH2ML.AzimuthRPC/AzimuthRpcMod.cpp','.github/workflows/build-pr.yml')
+    'native/AzimuthRPC/AzimuthRpcMod.cpp','.github/workflows/build-pr.yml')
 foreach ($file in $files) {
     $path = Join-Path $sandbox $file
     New-Item -ItemType Directory -Force -Path (Split-Path $path -Parent) | Out-Null

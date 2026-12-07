@@ -29,8 +29,10 @@ public sealed class GameSnapshotReader
         var raw = frame.Read(audio, 0x2C0);
         if (raw is null) return GameSnapshot.Unavailable("Audio/vehicle snapshot read failed");
         var ui = UiModeReader.ReadSnapshot(gameBase, true, frame.Read);
-        string? car = ReadCar(raw.AsSpan(0x278, 64), out string carProbeStatus);
-        if (car is null)
+        string? car = ReadHeapCar(raw.AsSpan(0x278, 32), audio + 0x278, frame, out string? heapStatus);
+        string carProbeStatus = heapStatus ?? "";
+        if (heapStatus is null) car = ReadCar(raw.AsSpan(0x278, 64), out carProbeStatus);
+        if (car is null && heapStatus is null)
         {
             // Bounded recovery within the same validated AudioEngine object.
             // Keep the confirmed field as the primary source.
@@ -77,6 +79,34 @@ public sealed class GameSnapshotReader
     {
         float x = F32(data, offset), y = F32(data, offset + 4), z = F32(data, offset + 8);
         return float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z) && MathF.Abs(x) <= bound && MathF.Abs(y) <= bound && MathF.Abs(z) <= bound ? new Vector3(x, y, z) : null;
+    }
+    // The field is a 32-byte string object: 16 bytes of text or a heap pointer,
+    // then 64-bit length and capacity. IDs of 16 characters or more are on the
+    // heap. status is null when the field does not hold a heap string.
+    private static string? ReadHeapCar(ReadOnlySpan<byte> field, ulong fieldAddress, PointerSnapshot frame, out string? status)
+    {
+        status = null;
+        ulong length = BinaryPrimitives.ReadUInt64LittleEndian(field[16..]);
+        ulong capacity = BinaryPrimitives.ReadUInt64LittleEndian(field[24..]);
+        if (capacity is < 16 or > 4096 || length is < 5 or > 63 || capacity < length) return null;
+
+        ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(field);
+        if (!MemoryRead.Pointer(pointer)) { status = "heap-invalid-pointer"; return null; }
+
+        // Padded to a fixed 64 bytes so the inline parser applies the same rules.
+        byte[]? text = frame.Read(pointer, (int)length + 1);
+        byte[]? again = frame.Read(pointer, (int)length + 1);
+        byte[]? fieldAgain = frame.Read(fieldAddress, 32);
+        if (text is null || again is null || fieldAgain is null) { status = "heap-unreadable"; return null; }
+        if (!text.AsSpan().SequenceEqual(again) || !field.SequenceEqual(fieldAgain)) { status = "heap-changed"; return null; }
+
+        Span<byte> padded = stackalloc byte[64];
+        padded.Clear();
+        text.CopyTo(padded);
+        string? car = ReadCar(padded, out string inner);
+        if (car is null || car.Length != (int)length) { status = "heap-" + (car is null ? inner : "length-mismatch"); return null; }
+        status = "ok-heap";
+        return car;
     }
     private static string? ReadCar(ReadOnlySpan<byte> bytes, out string status)
     {

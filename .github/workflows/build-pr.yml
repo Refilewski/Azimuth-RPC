@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 25
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      mod_version: ${{ steps.meta.outputs.mod_version }}
 
     steps:
       - name: Checkout
@@ -47,7 +46,7 @@ jobs:
         run: |
           ./scripts/audit-public-tree.ps1
           ./tests/public-history-tests.ps1
-          ./tests/native-fh2ml-api-contract.ps1
+          ./tests/native-platform-contract.ps1
 
       - name: Read and validate versions
         id: meta
@@ -57,34 +56,24 @@ jobs:
           $version = [string]$props.Project.PropertyGroup.Version
           if ([string]::IsNullOrWhiteSpace($version)) { throw 'App version not found' }
 
-          $manifest = Get-Content 'native/FH2ML.AzimuthRPC/mod.json' -Raw | ConvertFrom-Json
-          $modVersion = [string]$manifest.version
-          if ([string]::IsNullOrWhiteSpace($modVersion)) { throw 'Native mod version not found' }
-
-          $nativeSource = Get-Content 'native/FH2ML.AzimuthRPC/AzimuthRpcMod.cpp' -Raw
+          $nativeSource = Get-Content 'native/AzimuthRPC/AzimuthRpcMod.cpp' -Raw
           $nativeMatch = [regex]::Match($nativeSource, 'constexpr\s+char\s+kVersion\[\]\s*=\s*"([^"]+)"')
           if (-not $nativeMatch.Success) { throw 'Native C++ kVersion not found' }
           $nativeVersion = $nativeMatch.Groups[1].Value
 
-          if ($version -ne $modVersion) {
-            throw "Standalone version $version does not match native mod version $modVersion"
-          }
           if ($version -ne $nativeVersion) {
             throw "Standalone version $version does not match native C++ version $nativeVersion"
           }
 
           $notesHeading = (Get-Content 'RELEASE_NOTES.md' -TotalCount 1).Trim()
-          $expectedNotesHeading = "# AzimuthRPC v$version"
-          if ($notesHeading -ne $expectedNotesHeading) {
-            throw "RELEASE_NOTES.md heading '$notesHeading' does not match '$expectedNotesHeading'"
+          if ($notesHeading -notmatch '^# AzimuthRPC for Azimuth \d+\.\d+\.\d+$') {
+            throw "RELEASE_NOTES.md heading '$notesHeading' must be '# AzimuthRPC for Azimuth x.y.z'"
           }
 
           "VERSION=$version" >> $env:GITHUB_ENV
           "ARTIFACT_DIR=artifacts/AzimuthRPC-$version-win-x64" >> $env:GITHUB_ENV
-          "MOD_VERSION=$modVersion" >> $env:GITHUB_ENV
-          "MOD_ARTIFACT_DIR=artifacts/FH2ModPlatform-AzimuthRPC-$modVersion" >> $env:GITHUB_ENV
+          "MOD_ARTIFACT_DIR=artifacts/FH2ModPlatform-AzimuthRPC-$version" >> $env:GITHUB_ENV
           "version=$version" >> $env:GITHUB_OUTPUT
-          "mod_version=$modVersion" >> $env:GITHUB_OUTPUT
 
       - name: Build, test and smoke-test standalone
         shell: pwsh
@@ -92,17 +81,19 @@ jobs:
 
       - name: Build FH2 Mod Platform DLL
         shell: pwsh
-        run: ./native/FH2ML.AzimuthRPC/build.ps1
+        run: ./native/AzimuthRPC/build.ps1
 
       - name: Verify release outputs
         shell: pwsh
         run: |
           $exe = Join-Path $env:ARTIFACT_DIR 'AzimuthRPC.exe'
           $dll = Join-Path $env:MOD_ARTIFACT_DIR 'fh2-mods/AzimuthRPC.dll'
-          $platformDll = Join-Path $env:MOD_ARTIFACT_DIR 'd3dcompiler_47.dll'
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           if (-not (Test-Path $dll)) { throw "Missing $dll" }
-          if (-not (Test-Path $platformDll)) { throw "Missing $platformDll" }
+          foreach ($name in @('DWrite.dll', 'd3dcompiler_47.dll')) {
+            $platformDll = Join-Path $env:MOD_ARTIFACT_DIR $name
+            if (-not (Test-Path $platformDll)) { throw "Missing $platformDll" }
+          }
           foreach ($folder in @($env:ARTIFACT_DIR, $env:MOD_ARTIFACT_DIR)) {
             $license = Join-Path $folder 'LICENSE'
             if (-not (Test-Path $license)) { throw "Missing $license" }
@@ -121,10 +112,18 @@ jobs:
       - name: Upload FH2 Mod Platform DLL artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FH2ModPlatform-AzimuthRPC-${{ env.MOD_VERSION }}
+          name: FH2ModPlatform-AzimuthRPC-${{ env.VERSION }}
           path: ${{ env.MOD_ARTIFACT_DIR }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload DLL symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: AzimuthRPC-${{ env.VERSION }}-symbols
+          path: artifacts/AzimuthRPC-${{ env.VERSION }}-symbols
+          if-no-files-found: error
+          retention-days: 90
 
   release:
     needs: build
@@ -178,20 +177,20 @@ jobs:
           name: AzimuthRPC-${{ needs.build.outputs.version }}-win-x64
           path: release/standalone
 
-      - name: Download FH2ML package
+      - name: Download FH2 Mod Platform package
         if: steps.release_check.outputs.exists != 'true'
         uses: actions/download-artifact@v4
         with:
-          name: FH2ModPlatform-AzimuthRPC-${{ needs.build.outputs.mod_version }}
-          path: release/fh2ml
+          name: FH2ModPlatform-AzimuthRPC-${{ needs.build.outputs.version }}
+          path: release/platform
 
-      - name: Package FH2ML ZIP
+      - name: Package FH2 Mod Platform ZIP
         if: steps.release_check.outputs.exists != 'true'
         shell: pwsh
         run: |
-          $zip = "release/FH2ModPlatform-AzimuthRPC-${{ needs.build.outputs.mod_version }}.zip"
+          $zip = "release/AzimuthRPC-FH2ModPlatform.zip"
           if (Test-Path $zip) { Remove-Item $zip -Force }
-          Compress-Archive -Path 'release/fh2ml/*' -DestinationPath $zip -CompressionLevel Optimal
+          Compress-Archive -Path 'release/platform/*' -DestinationPath $zip -CompressionLevel Optimal
           if (-not (Test-Path $zip)) { throw "Missing $zip" }
 
       - name: Publish GitHub Release
@@ -200,16 +199,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          MOD_VERSION: ${{ needs.build.outputs.mod_version }}
         run: |
           $tag = "v$env:VERSION"
           $exe = 'release/standalone/AzimuthRPC.exe'
-          $dll = 'release/fh2ml/fh2-mods/AzimuthRPC.dll'
-          $zip = "release/FH2ModPlatform-AzimuthRPC-$env:MOD_VERSION.zip"
+          $dll = 'release/platform/fh2-mods/AzimuthRPC.dll'
+          $zip = "release/AzimuthRPC-FH2ModPlatform.zip"
           $license = 'release/standalone/LICENSE'
+
+          # The title names the Azimuth version. The tag stays the mod's own
+          # version: FH2 Mod Platform compares it for its update check.
+          $title = (Get-Content 'RELEASE_NOTES.md' -TotalCount 1).Trim().Substring(2)
 
           gh release create $tag $exe $dll $zip $license `
             --repo $env:GITHUB_REPOSITORY `
             --target $env:GITHUB_SHA `
-            --title "AzimuthRPC $tag" `
+            --title $title `
             --notes-file RELEASE_NOTES.md

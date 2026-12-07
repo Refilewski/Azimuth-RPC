@@ -6,7 +6,7 @@ development with C++ and a Windows SDK.
 
 ```powershell
 ./build.ps1 -SmokeTest
-./native/FH2ML.AzimuthRPC/build.ps1
+./native/AzimuthRPC/build.ps1
 ./scripts/audit-public-tree.ps1
 ./tests/public-history-tests.ps1
 ```

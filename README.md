@@ -22,7 +22,7 @@
 - Live speed display.
 - Approximate mainland location from player position.
 - Detection for Pause Menu, Photo Mode, World Map, Horizon Hub, Garage and Loading states.
-- Two ways to run it: a standalone Windows tray app or a native FH2ML mod.
+- Two ways to run it: a standalone Windows tray app or a native FH2 Mod Platform mod.
 - Automatic Discord reconnect and presence refresh.
 - Native diagnostic logging for compatibility and car-detection reports.
 - Source available for inspection, local builds and development under the project license.
@@ -43,17 +43,22 @@ Download the newest build from [GitHub Releases](https://github.com/Refilewski/A
 
 ### FH2 Mod Platform mod
 
-Download `FH2ModPlatform-AzimuthRPC-<version>.zip` from the latest release and extract its contents next to `azimuth.exe`:
+Download `AzimuthRPC-FH2ModPlatform.zip` from the latest release and extract its contents next to `azimuth.exe`:
 
 ```text
 Azimuth/
   azimuth.exe
+  DWrite.dll
   d3dcompiler_47.dll
   fh2-mods/
     AzimuthRPC.dll
 ```
 
-The native DLL uses Trinculo54's **FH2 Mod Platform 2.7.3+**, not the earlier FH2ML manifest ABI. The zip ships the official platform loader. If other mods already installed a newer `d3dcompiler_47.dll`, keep the newer version.
+The native DLL uses Trinculo54's **FH2 Mod Platform**. The zip ships the official platform 2.9.2 under both names it needs: Azimuth 1.0.3 and later (including 1.0.4) load only `DWrite.dll`, Azimuth before 1.0.1 only `d3dcompiler_47.dll`. If another mod already installed a newer platform, keep the newer files.
+
+If you are updating from 0.9.9 or older, remove the old `mods/azimuth-rpc` folder first.
+
+Rich Presence can be switched on and off in game: Pause > MODS > YOUR MODS > AzimuthRPC. The choice is saved in `AzimuthRPC/AzimuthRPC.ini` next to `azimuth.exe`.
 
 The plugin runs in-process, using the platform's game-base service and local Discord IPC. **Do not run the standalone EXE and native DLL together**, because both may update the same Rich Presence.
 
@@ -67,7 +72,7 @@ Compatibility can vary with Azimuth and FH2 Mod Platform versions or other mods.
 
 ## Diagnostics & privacy
 
-Both the standalone EXE and the FH2ML DLL write `%LOCALAPPDATA%\\AzimuthRPC\\logs\\AzimuthRPC.log` (paste that path into Windows Explorer). The native DLL now logs as soon as `fh2mod_init` is called, including rejected host API versions or unsupported game-image checks. If no log is created, first verify the executable actually started or the loader called the DLL initializer; an absent log alone does **not** prove that car offsets changed. Logs can contain runtime telemetry, memory probe values, loaded module names and Discord IPC status, so **review the log before uploading it publicly**.
+Both the standalone EXE and the native DLL write `%LOCALAPPDATA%\\AzimuthRPC\\logs\\AzimuthRPC.log` (paste that path into Windows Explorer). The native DLL now logs as soon as `fh2mod_init` is called, including rejected host API versions or unsupported game-image checks. If no log is created, first verify the executable actually started or the loader called the DLL initializer; an absent log alone does **not** prove that car offsets changed. Logs can contain runtime telemetry, memory probe values, loaded module names and Discord IPC status, so **review the log before uploading it publicly**.
 
 The **standalone EXE automatically removes `AzimuthRPC.log` and its rotated `.1` log after a normal exit** (tray `Exit`). If it crashes or is force-terminated, logs are kept for troubleshooting. To preserve logs while testing, launch the standalone with `--keep-logs`; copy the log before exiting if you need to share it. Cleanup is best-effort if another process keeps the file open.
 
@@ -95,7 +100,7 @@ Standalone build:
 Native FH2 Mod Platform build:
 
 ```powershell
-./native/FH2ML.AzimuthRPC/build.ps1
+./native/AzimuthRPC/build.ps1
 ```
 
 Full validation and smoke test:
@@ -111,7 +116,7 @@ More technical information is available in [`docs/`](docs/), including architect
 When reporting a problem, include:
 
 - Azimuth version;
-- FH2ML version if used;
+- FH2 Mod Platform version if used (first line of `fh2-mods/platform.log`);
 - AzimuthRPC version and whether you use the EXE or DLL;
 - other FH2 mods such as Extra Options;
 - the exact car or game state where the problem occurs;
@@ -127,4 +132,4 @@ AzimuthRPC is **source-available**, not OSI open source. The [AzimuthRPC Use-Onl
 
 AzimuthRPC is an independent fan project by **Refilewski**. It is not affiliated with Microsoft, Xbox, Playground Games, Turn 10, Discord or Azimuth. No game, DLC, game files or license keys are included.
 
-Compatibility note: both runtimes now attempt a bounded, ambiguity-checked fallback if the known car ID field cannot be parsed. This is a hypothesis for Azimuth 1.0.2, **not** an in-game verified fix; see `native/FH2ML.AzimuthRPC/README.md` for diagnostics.
+Compatibility note: both runtimes now attempt a bounded, ambiguity-checked fallback if the known car ID field cannot be parsed. This is a heuristic, **not** an in-game verified fix; see `native/AzimuthRPC/README.md` for diagnostics.

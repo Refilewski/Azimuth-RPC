@@ -43,13 +43,18 @@ constexpr std::size_t kCarIdOffset = 0x278;
 // Game layout discovered in community research: VirtualDashboard and
 // Extra Options. The string decoder below is an independent implementation.
 constexpr std::uintptr_t kHudInstructionRva = 0x783E67ull;
+// mov rbx,[rdi+0E0h] (what the hook replaces); mov rcx,rax; call [rdx+1A0h]
+constexpr std::array<std::uint8_t, 16> kHudInstructionBytes{
+    0x48, 0x8B, 0x9F, 0xE0, 0x00, 0x00, 0x00,
+    0x48, 0x8B, 0xC8, 0xFF, 0x92, 0xA0, 0x01, 0x00, 0x00};
+constexpr std::size_t kHudInstructionSize = 7;
 constexpr std::uintptr_t kHudVehicleField = 0xE8ull;
 constexpr std::uintptr_t kVehicleVtableRva = 0x2C5CB80ull;
 constexpr std::uintptr_t kNativeCarNameOffset = 0x350ull;
 constexpr std::size_t kCarIdBytes = 64;
 constexpr char kDiscordApplicationId[] = "1445162899315363924";
 constexpr char kVersion[] = "0.9.10";
-constexpr char kPlatformVersion[] = "2.7.3";
+constexpr char kPlatformVersion[] = "2.9.2";
 constexpr DWORD kDiscordReconnectMs = 5000;
 constexpr DWORD kPresenceUpdateMs = 4000;
 constexpr LONGLONG kMaxLogBytes = 2ll * 1024ll * 1024ll;
@@ -60,6 +65,9 @@ const FH2ModApi* g_platformApi = nullptr;
 FH2Mod* g_registeredMod = nullptr;
 std::atomic<std::uintptr_t> g_hudVehicle{0};
 std::atomic<ULONGLONG> g_hudSampleTick{0};
+FH2Hook* g_hudHook = nullptr;          // worker thread only
+std::atomic<bool> g_enabled{true};     // the row on Pause > MODS > YOUR MODS
+constexpr char kEnabledKey[] = "Enabled";
 
 struct Vec3
 {
@@ -544,6 +552,66 @@ bool FindFallbackCar(const std::uintptr_t audio, std::string& car, std::size_t& 
     return true;
 }
 
+// The game's 32-byte string object: 16 bytes of text or a heap pointer, then
+// 64-bit length and capacity. Names of 16 characters or more are on the heap.
+// reason is "not-a-string" when the bytes don't have that layout.
+bool ReadCarString(const std::uintptr_t address, std::string& value, std::string& reason)
+{
+    value.clear();
+    std::array<std::uint8_t, 32> object{};
+    if (!ReadBytes(address, object.data(), object.size()))
+    {
+        reason = "unreadable";
+        return false;
+    }
+
+    std::uint64_t count = 0, capacity = 0;
+    std::memcpy(&count, object.data() + 16, 8);
+    std::memcpy(&capacity, object.data() + 24, 8);
+    if (count < 5 || count >= kCarIdBytes || capacity < 15 || capacity < count || capacity > 4096)
+    {
+        reason = "not-a-string";
+        return false;
+    }
+
+    const std::size_t length = static_cast<std::size_t>(count);
+    const bool onHeap = capacity >= 16;
+    std::array<std::uint8_t, kCarIdBytes> bytes{};
+    if (onHeap)
+    {
+        std::uintptr_t text = 0;
+        std::memcpy(&text, object.data(), 8);
+        if (!IsPointer(text) || !ReadBytes(text, bytes.data(), length + 1) || bytes[length] != 0)
+        {
+            reason = "heap-unreadable";
+            return false;
+        }
+    }
+    else
+    {
+        std::memcpy(bytes.data(), object.data(), length);
+    }
+
+    std::array<std::uint8_t, 32> again{};
+    if (!ReadBytes(address, again.data(), again.size()) || again != object)
+    {
+        reason = "changed";
+        return false;
+    }
+
+    std::string id;
+    if (!ReadCarId(bytes.data(), id, reason, 0))
+        return false;
+    if (id.size() != length)
+    {
+        reason = "length-mismatch";
+        return false;
+    }
+    value = std::move(id);
+    reason = onHeap ? "ok-heap" : "ok";
+    return true;
+}
+
 bool ReadHudVehicleName(const std::uintptr_t imageBase, std::string& result)
 {
     const std::uintptr_t vehicle = g_hudVehicle.load(std::memory_order_acquire);
@@ -555,35 +623,8 @@ bool ReadHudVehicleName(const std::uintptr_t imageBase, std::string& result)
     std::uintptr_t type = 0;
     if (!ReadValue(vehicle, type) || type != imageBase + kVehicleVtableRva)
         return false;
-    std::array<std::uint8_t, 32> object{};
-    if (!ReadBytes(vehicle + kNativeCarNameOffset, object.data(), object.size()))
-        return false;
-
-    std::uint64_t count = 0, capacity = 0;
-    std::memcpy(&count, object.data() + 16, 8);
-    std::memcpy(&capacity, object.data() + 24, 8);
-    if (count < 5 || count >= 64 || capacity < count || capacity > 4096)
-        return false;
-    std::array<std::uint8_t, 64> bytes{};
-    if (capacity < 16)
-    {
-        if (count > 15) return false;
-        std::memcpy(bytes.data(), object.data(), static_cast<std::size_t>(count));
-    }
-    else
-    {
-        std::uintptr_t ptr = 0;
-        std::memcpy(&ptr, object.data(), 8);
-        if (!IsPointer(ptr) ||
-            !ReadBytes(ptr, bytes.data(), static_cast<std::size_t>(count) + 1) ||
-            bytes[static_cast<std::size_t>(count)] != 0)
-            return false;
-    }
-    std::string id, why;
-    if (!ReadCarId(bytes.data(), id, why) || id.size() != count)
-        return false;
-    result = std::move(id);
-    return true;
+    std::string why;
+    return ReadCarString(vehicle + kNativeCarNameOffset, result, why);
 }
 
 // Very short hook: only capture the HUD vehicle pointer. Read the name later,
@@ -600,12 +641,32 @@ void CaptureHudVehicle(FH2Context* ctx, void*)
     g_hudSampleTick.store(GetTickCount64(), std::memory_order_release);
 }
 
+// True for the expected code, or for another mod's jump out of the image over
+// the first instruction with the code after it intact: the platform chains that.
+bool HudCodeAsExpected(const std::uintptr_t imageBase)
+{
+    const std::uintptr_t site = imageBase + kHudInstructionRva;
+    std::array<std::uint8_t, kHudInstructionBytes.size()> code{};
+    if (!ReadBytes(site, code.data(), code.size()))
+        return false;
+    if (code == kHudInstructionBytes)
+        return true;
+    if (code[0] != 0xE9 ||
+        !std::equal(code.begin() + kHudInstructionSize, code.end(),
+                    kHudInstructionBytes.begin() + kHudInstructionSize))
+        return false;
+    std::int32_t relative = 0;
+    std::memcpy(&relative, code.data() + 1, sizeof(relative));
+    const std::uintptr_t target = site + 5 + static_cast<std::intptr_t>(relative);
+    return target < imageBase || target >= imageBase + kExpectedImageSize;
+}
+
 void InstallHudVehicleHook(const std::uintptr_t imageBase)
 {
     const FH2ModApi* api = g_platformApi;
     if (!api || api->api_version < 7 ||
         api->size < offsetof(FH2ModApi, hook_instruction) + sizeof(api->hook_instruction) ||
-        !api->wait_for_code || !api->hook_instruction || !api->enable_hooks ||
+        !api->wait_for_code || !api->hook_instruction || !api->enable_hooks || !api->disable_hooks ||
         !g_registeredMod)
     {
         Trace("HUD car hook unsupported; original AudioEngine source retained");
@@ -617,6 +678,11 @@ void InstallHudVehicleHook(const std::uintptr_t imageBase)
         Trace("HUD car hook unavailable: game code not ready");
         return;
     }
+    if (!HudCodeAsExpected(imageBase))
+    {
+        Trace("HUD car hook off: the game code there is not what it should be; original source retained");
+        return;
+    }
     FH2Hook* hook = api->hook_instruction(
         g_registeredMod, "AzimuthRPC: active car from HUD",
         reinterpret_cast<void*>(imageBase + kHudInstructionRva), CaptureHudVehicle, nullptr);
@@ -625,7 +691,66 @@ void InstallHudVehicleHook(const std::uintptr_t imageBase)
         Trace("HUD car hook declined by platform; original source retained");
         return;
     }
+    g_hudHook = hook;
     Trace("HUD car hook installed (car name at vehicle+0x350)");
+}
+
+// Settings live in <Azimuth>/AzimuthRPC/AzimuthRPC.ini, never in fh2-mods.
+std::wstring SettingsPath(const bool createFolder)
+{
+    if (g_platformApi == nullptr || g_platformApi->azimuth_dir == nullptr || *g_platformApi->azimuth_dir == L'\0')
+        return {};
+    const std::wstring folder = std::wstring(g_platformApi->azimuth_dir) + L"\\AzimuthRPC";
+    if (createFolder)
+        CreateDirectoryW(folder.c_str(), nullptr);
+    return folder + L"\\AzimuthRPC.ini";
+}
+
+// Runs on the game's UI thread: only note the value, the worker does the rest.
+void OnSettingChanged(void*, const char* key, const int value)
+{
+    if (key != nullptr && std::strcmp(key, kEnabledKey) == 0)
+        g_enabled.store(value != 0, std::memory_order_release);
+}
+
+void AddSettings()
+{
+    const std::wstring path = SettingsPath(false);
+    if (!path.empty())
+        g_enabled.store(GetPrivateProfileIntW(L"AzimuthRPC", L"Enabled", 1, path.c_str()) != 0);
+
+    const FH2ModApi* api = g_platformApi;
+    if (api->api_version < 4 ||
+        api->size < offsetof(FH2ModApi, add_setting) + sizeof(api->add_setting) ||
+        api->add_setting == nullptr)
+        return;
+    FH2Setting row{};
+    row.size = sizeof(row);
+    row.key = kEnabledKey;
+    row.label = "Discord Rich Presence";
+    row.description = "Show your car, speed, location and activity on Discord.";
+    row.value = g_enabled.load() ? 1 : 0;
+    row.on_change = OnSettingChanged;
+    api->add_setting(g_registeredMod, &row);
+}
+
+// Worker thread: save the player's choice and switch the hook to match.
+void ApplyEnabled(const bool enabled)
+{
+    const std::wstring path = SettingsPath(true);
+    if (path.empty() ||
+        WritePrivateProfileStringW(L"AzimuthRPC", L"Enabled", enabled ? L"1" : L"0", path.c_str()) == FALSE)
+        Trace("Could not save the Discord Rich Presence setting");
+
+    if (g_hudHook != nullptr)
+    {
+        if (enabled)
+            g_platformApi->enable_hooks(g_registeredMod, g_hudHook);
+        else
+            g_platformApi->disable_hooks(g_registeredMod, g_hudHook);
+    }
+    g_hudVehicle.store(0, std::memory_order_release);
+    Trace(enabled ? "Discord Rich Presence switched on" : "Discord Rich Presence switched off");
 }
 
 bool BytesEqual(const std::uint8_t* data, const std::size_t offset, const char* text)
@@ -824,8 +949,10 @@ Snapshot CaptureSnapshot(const std::uintptr_t gameBase)
 
     std::string car;
     std::string carReason;
-    bool carParsed = ReadCarId(raw.data(), car, carReason);
-    if (!carParsed)
+    bool carParsed = ReadCarString(audio + kCarIdOffset, car, carReason);
+    if (!carParsed && carReason == "not-a-string")
+        carParsed = ReadCarId(raw.data(), car, carReason);
+    if (!carParsed && carReason.rfind("heap-", 0) != 0)
     {
         std::size_t recoveredAt = 0;
         if (FindFallbackCar(audio, car, recoveredAt))
@@ -1287,6 +1414,9 @@ DWORD WINAPI RpcThread(LPVOID)
     std::uint64_t nonce = 0;
     std::string lastFingerprint;
     bool hudHookAttempted = false;
+    bool enabled = g_enabled.load(std::memory_order_acquire);
+    if (!enabled)
+        Trace("Discord Rich Presence is switched off in Pause > MODS > YOUR MODS");
     const std::int64_t sessionStart =
         static_cast<std::int64_t>(std::time(nullptr));
 
@@ -1312,6 +1442,26 @@ DWORD WINAPI RpcThread(LPVOID)
                 "FH2 Mod Platform game module acquired at 0x%llX",
                 static_cast<unsigned long long>(gameBase));
             Trace(message);
+        }
+
+        const bool wanted = g_enabled.load(std::memory_order_acquire);
+        if (wanted != enabled)
+        {
+            enabled = wanted;
+            ApplyEnabled(enabled);
+        }
+        if (!enabled)
+        {
+            // Closing the connection also clears the presence in Discord.
+            if (discordPipe != INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(discordPipe);
+                discordPipe = INVALID_HANDLE_VALUE;
+                lastFingerprint.clear();
+            }
+            lastDiscordAttempt = 0;
+            Sleep(250);
+            continue;
         }
 
         if (!hudHookAttempted)
@@ -1390,13 +1540,15 @@ DWORD WINAPI RpcThread(LPVOID)
 }
 } // namespace
 
+// Always returns 0: any other value makes the platform show the mod as broken.
+// When the mod turns itself off, the log says why.
 FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api)
 {
     Trace(std::string("AzimuthRPC ") + kVersion + " fh2mod_init entered");
     if (api == nullptr)
     {
         Trace("FH2 Mod Platform rejected: null API");
-        return 1;
+        return 0;
     }
     constexpr std::size_t requiredSize = offsetof(FH2ModApi, wait_for_game) + sizeof(api->wait_for_game);
     if (api->size < requiredSize || api->api_version < 1 ||
@@ -1404,7 +1556,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api)
         api->game_base == nullptr || api->wait_for_game == nullptr)
     {
         Trace("FH2 Mod Platform rejected: incomplete API table");
-        return 1;
+        return 0;
     }
     bool expected = false;
     if (!g_started.compare_exchange_strong(expected, true))
@@ -1425,8 +1577,9 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api)
         Trace("FH2 Mod Platform rejected: register_mod failed");
         g_platformApi = nullptr;
         g_started.store(false, std::memory_order_relaxed);
-        return 1;
+        return 0;
     }
+    AddSettings();
     // Azimuth maps FH2 after platform initialization: worker must wait.
     Trace("Registered with FH2 Mod Platform; waiting for supported game image");
     HANDLE thread = CreateThread(nullptr, 0, RpcThread, nullptr, 0, nullptr);
@@ -1436,7 +1589,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api)
         g_registeredMod = nullptr;
         g_platformApi = nullptr;
         g_started.store(false, std::memory_order_relaxed);
-        return 1;
+        return 0;
     }
     CloseHandle(thread);
     return 0;

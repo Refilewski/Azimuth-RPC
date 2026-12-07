@@ -7,7 +7,7 @@ This document describes the **current** research/validation state for the 0.9.x 
 AzimuthRPC now has two supported implementations built from the same repository:
 
 - the managed standalone Windows host (`AzimuthRPC.exe`), and
-- the native FH2ML mod (`AzimuthRPC.dll`).
+- the native FH2 Mod Platform mod (`AzimuthRPC.dll`).
 
 Both target Forza Horizon 2 Xbox One build 1.0.0.64 through Azimuth. Unknown game images fail closed instead of applying the known RVAs to an unvalidated layout.
 
@@ -37,7 +37,7 @@ The current production snapshot path uses the mapped FH2 image plus the validate
 
 Current exact offsets and confidence notes live in [OFFSETS](OFFSETS.md). The code remains the final authority when documentation and experiments disagree.
 
-The managed debug/research host also contains telemetry and event-context hook experiments. Those findings are useful for validation, but not every debug hook has been promoted into the native FH2ML DLL.
+The managed debug/research host also contains telemetry and event-context hook experiments. Those findings are useful for validation, but not every debug hook has been promoted into the native FH2 Mod Platform DLL.
 
 ## Location research
 
@@ -58,7 +58,7 @@ See [MAP-RESEARCH](research/MAP-RESEARCH.md) for the detailed native-location in
 
 ## Validation policy
 
-Changes that touch snapshot interpretation, state detection, offsets or packaging should keep the committed regression suites green. `publish.ps1` runs the managed build, regression runners and offline smoke test before producing the standalone EXE. CI also builds and verifies the native FH2ML package.
+Changes that touch snapshot interpretation, state detection, offsets or packaging should keep the committed regression suites green. `publish.ps1` runs the managed build, regression runners and offline smoke test before producing the standalone EXE. CI also builds and verifies the native FH2 Mod Platform package.
 
 Offline fixtures cannot prove every live lifecycle property. Changes involving new hooks, pointer lifetimes, Azimuth mapping changes, Discord reconnect behavior or newly discovered native location sources still require live validation before being promoted as production facts.
 

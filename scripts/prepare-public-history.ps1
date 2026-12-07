@@ -15,7 +15,7 @@ if ($origin -notmatch '^(https://github\.com/Refilewski/Azimuth-RPC(?:\.git)?|gi
 if (@(Git status --porcelain).Count) { throw 'Working tree/index must be clean, including untracked files' }
 foreach ($required in @('README.md','CONTRIBUTING.md','docs/PUBLICATION_AUDIT.md','docs/PUBLIC_RELEASE.md',
     'tests/fixtures/synthetic/scenarios.json','tests/SyntheticFixtures.cs','src/AzimuthRPC.Core/Game/GameSnapshotReader.cs',
-    'native/FH2ML.AzimuthRPC/AzimuthRpcMod.cpp','.github/workflows/build-pr.yml')) {
+    'native/AzimuthRPC/AzimuthRpcMod.cpp','.github/workflows/build-pr.yml')) {
     Git cat-file -e "HEAD:$required" | Out-Null
 }
 & (Join-Path $PSScriptRoot 'audit-public-tree.ps1') -RepositoryRoot $root
@@ -52,5 +52,5 @@ if ((Git rev-list --count public-main) -ne '1' -or (Git rev-parse 'public-main^{
 }
 Write-Output "Created local public-main: $commit (one root commit; checkout unchanged)."
 Write-Output 'Local history preparation does not clear remote history, resolve provenance or authorize a public visibility change.'
-Write-Output 'Next manual steps: git show --stat public-main; git switch public-main; ./publish.ps1; ./native/FH2ML.AzimuthRPC/build.ps1'
+Write-Output 'Next manual steps: git show --stat public-main; git switch public-main; ./publish.ps1; ./native/AzimuthRPC/build.ps1'
 Write-Output 'After review: git push origin public-main; then review docs/PUBLIC_RELEASE.md before creating main or changing defaults.'

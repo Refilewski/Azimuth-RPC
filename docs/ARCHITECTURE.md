@@ -14,9 +14,9 @@ AzimuthRPC now has two production-facing runtime targets plus developer tooling.
 
 ### Native FH2 Mod Platform mod
 
-`native/FH2ML.AzimuthRPC` is a separate native C++ x64 runtime which does not host .NET. It exports `fh2mod_init`, uses the vendored MIT-licensed FH2 Mod Platform header, registers with the host and gets the FH2 image base via `game_base()`. Initialization is not blocked by game load timing: the worker waits for Azimuth to map the supported PE image. The native runtime performs guarded in-process reads and writes Discord IPC. It does not install gameplay hooks.
+`native/AzimuthRPC` is a separate native C++ x64 runtime which does not host .NET. It exports `fh2mod_init`, uses the vendored MIT-licensed FH2 Mod Platform header, registers with the host and gets the FH2 image base via `game_base()`. Initialization is not blocked by game load timing: the worker waits for Azimuth to map the supported PE image. The native runtime performs guarded in-process reads and writes Discord IPC. Its only hook is a read-only platform instruction hook in the HUD that notes which car is on screen.
 
-Both native and managed car readers prefer the historically observed `AudioEngine+0x278` field. If that fails, a uniquely plausible ID within a bounded portion of the same audio object can serve as a fallback. The fallback is **not** a confirmed Azimuth 1.0.2 offset and must be validated in-game.
+Both native and managed car readers prefer the historically observed `AudioEngine+0x278` field. If that fails, a uniquely plausible ID within a bounded portion of the same audio object can serve as a fallback. The fallback is **not** a confirmed offset and must be validated in-game.
 
 ### Managed InProcess experiments
 
@@ -62,7 +62,7 @@ Research notes, failed hypotheses and native-location investigation live under `
 
 The next useful native steps are:
 
-1. verify car-ID recovery in live Azimuth 1.0.2 and replace the heuristic with a confirmed source when available;
+1. verify car-ID recovery in live Azimuth 1.0.4 and replace the heuristic with a confirmed source when available;
 2. add validated event/free-roam telemetry to the native runtime without introducing unsafe hook ownership;
 3. replace coarse location polygons only when a real FH2 road/region/landmark source is identified and live-validated;
 4. define an explicit unload/shutdown contract before attempting hot unload.

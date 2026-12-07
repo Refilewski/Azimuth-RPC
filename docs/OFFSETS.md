@@ -17,7 +17,7 @@ Mapped headers must match file identity. Preferred base is tried first, then eli
 
 ## Current vehicle from HUD (new native FH2 Mod Platform path)
 
-**SOURCE-CONFIRMED / NEEDS LIVE AZIMUTH 1.0.2 VALIDATION** (based on public implementations, not our own live capture):
+**LIVE-VALIDATED on Azimuth 1.0.4 for an inline name (TOY_SupraRZ_98)**; heap names not yet seen live. Layout from public implementations:
 - HUD speedometer instruction `GameBase+0x783E67`: an FH2 Mod Platform instruction hook sees the HUD object in RDI.
 - `HUD+0xE8`: pointer to the car currently displayed by the HUD.
 - `Car+0x0` vtable: compare to `GameBase+0x2C5CB80` (player-car type from Extra Options).
@@ -34,7 +34,7 @@ Sources: [VirtualDashboard](https://github.com/suderek22/FH2_VirtualDashboard/bl
 | Position XYZ | +0xA0/A4/A8; AudioEngine | three float32 world coordinates | CONFIRMED captured / LIKELY world semantics; motion controls; high field/medium complete semantics | Finite, each abs<=100000; no region inference |
 | Position mirror | +0x190/194/198; AudioEngine | three float32 | CONFIRMED duplicate; captured comparisons; high | Same bound; component differences<=1.5 used by fallback |
 | Velocity | +0x170/174/178; AudioEngine | Vector3, likely m/s | CONFIRMED captured / LIKELY units; stopped/moving correlation; high field/medium units | Finite each abs<=500; length*3.6 finite<=1000km/h |
-| Car raw ID | +0x278; AudioEngine | inline ASCII string | CONFIRMED; TOY_SupraRZ_98/LAM_Huracan_15 captures; high | Length5..63, alphanumeric/underscore and includes underscore; not a state detector |
+| Car raw ID | +0x278; AudioEngine | 32-byte string object: inline text (capacity 15) or heap pointer, length +0x10, capacity +0x18 | CONFIRMED inline; length 14 and capacity 15 seen live for TOY_SupraRZ_98 on Azimuth 1.0.4. Heap form LIVE-REPORTED in an earlier standalone test build | Length5..63, alphanumeric/underscore and includes underscore; heap text and object read twice; not a state detector |
 | UI registry | +0x630; AudioEngine | pointer64 | CONFIRMED; captured pointer traversal; high | Exact canonical aligned pointer; stable chain |
 
 Friendly-name fallback is formatting, not an authoritative car database. CarIn and AudioObjectCar are separate findings.

@@ -33,7 +33,7 @@ internal static class SupportLogSender
             || line.Contains("AzimuthRPC ", StringComparison.Ordinal)
             || line.Contains("Discord IPC", StringComparison.Ordinal)
             || line.Contains("Telemetry", StringComparison.Ordinal)
-            || line.Contains("FH2ML", StringComparison.Ordinal);
+            || line.Contains("FH2 Mod Platform", StringComparison.Ordinal);
     }
 
     private static string Redact(string line)

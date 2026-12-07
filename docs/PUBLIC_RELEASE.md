@@ -30,7 +30,7 @@ remain recorded; proceeding does not override third-party rights.
    git rev-list --parents public-main
    git switch public-main
    ./publish.ps1
-   ./native/FH2ML.AzimuthRPC/build.ps1
+   ./native/AzimuthRPC/build.ps1
    ./scripts/audit-public-tree.ps1
    ./tests/public-history-tests.ps1
    ```

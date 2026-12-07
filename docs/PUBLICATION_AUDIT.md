@@ -80,7 +80,7 @@ or a waiver of third-party rights. The recorded questions concern:
    establish original authorship or replace from independently observed behavior
    and x64/platform documentation. Existing tests alone do not prove permission.
 2. `src/AzimuthRPC.Core/Game/`, `State/`, `Discord/`, the original debug/research
-   helpers and `native/FH2ML.AzimuthRPC/AzimuthRpcMod.cpp`: maintainer must confirm
+   helpers and `native/AzimuthRPC/AzimuthRpcMod.cpp`: maintainer must confirm
    ownership/development provenance of the supplied implementations. No upstream
    SDK implementation or NuGet PackageReference is vendored.
 3. Both `Fh2MainlandLocationResolver.cs` and `LocationResolver.cpp`: confirm the

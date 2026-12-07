@@ -31,13 +31,13 @@ body:
       label: Runtime
       options:
         - Standalone AzimuthRPC.exe
-        - Native FH2ML AzimuthRPC.dll
+        - FH2 Mod Platform AzimuthRPC.dll
     validations:
       required: true
   - type: input
-    id: fh2ml
+    id: platform
     attributes:
-      label: FH2ML version (if used)
+      label: FH2 Mod Platform version (if used)
   - type: input
     id: extra
     attributes:
